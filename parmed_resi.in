@@ -1,0 +1,4 @@
+parm protein_mem.prmtop 
+addPDB protein_mem.pdb
+outparm protein_mem-resiPDB.prmtop
+quit

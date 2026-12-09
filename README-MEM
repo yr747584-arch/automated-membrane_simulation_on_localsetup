@@ -1,0 +1,169 @@
+#Step 1: Starting PDBs
+ cd ./system_pdb   
+Download OPM file   
+name it OPM.pdb  
+
+Get the raw receptor and ligand pdb files:
+ grep '  A  ' OPM.pdb  protein.pdb  
+ grep 'UNK' OPM.pdb  UNK.pdb 
+
+#Step 2: ligand preparation
+ cd ./ligand_params
+ move UNK.pdb to this directory
+
+Again, I am using discovery studio to add hydrogens to the initial ligand coordinates.
+The output  is "UNK.pdb". You will need to do similar, using a method of your choice.
+
+ conda activate AmberTools23
+
+ antechamber -i UNK.pdb -fi pdb -o UNK.mol2 -fo mol2 -c bcc -at gaff2
+ 
+ parmchk2 -i UNK.mol2 -f mol2 -o UNK.frcmod -s gaff2
+  
+ tleap
+
+ UNK = loadmol2 UNK.mol2
+
+ check UNK 
+
+ source leaprc.gaff2
+ mol = loadmol2 UNK.mol2
+ loadamberparams UNK.frcmod
+
+ check UNK
+
+ saveoff UNK  UNK.lib
+
+ quit
+
+ antechamber -i UNK.mol2 -fi mol2 -o UNK2.pdb -fo pdb 
+
+#Step 3: Building the membrane
+ cd ./membrane_build
+
+MOVE protein.pdb TO THIS DIRECTORY
+
+ conda activate AmberTools23
+
+ (prefered)
+ packmol-memgen --pdb protein.pdb --lipids POPC:CHL1 --ratio 9:1 --preoriented --notprotonate --nottrim --dist 10
+
+* "--pdb ../system_pdb/m2_prep.pdb": input receptor PDB
+* "--lipids POPC:CHL1": build a mixed POPC/CHOL membrane
+* "--ratio 9:1": POPC/CHOL ratio of 9:1 
+* "--preoriented": the OPM coordinates are already orientated along the z-axis, for membrane building
+* "--salt --salt_c Na+ --saltcon 0.15": Add 0.15 M of NaCl salt to the water layer
+* "--dist 10": minimum maxmin value for x, y, z to box boundary 
+* "--dist_wat 15": water layer thickness of 15 A
+* "--notprotonate --nottrim": do not process input receptor PDB file (since we have already prepared this)
+
+This final step is personal preference: PACKMOL-Memgen often slightly shifts the coordinates of the overall system versus the input receptor. Typically, I prefer to have the initial prepared receptor, ligand coordinates and separately, the membrane box PDB.
+
+So, we need to extract just the membrane & water from "topol_protein.pdb" and reset the coordinates to match those of "../system_pdb/protein.pdb". You can use the "shift_membrane.py" script for this:
+ 
+ ./shift_membrane.py -i protein.pdb -m bilayer_protein.pdb -o POPC_CHL_amber.pdb 
+
+The flags here are:
+* "-i ../start_pdb/protein.pdb": our original receptor PDB
+* "-m topol_protein.pdb": output membrane system from PACKMOL-Memgen
+* "-o POPC_CHL_amber.pdb": name of the output file for final shifted membrane box
+
+This will output:
+
+Original protein 1 COM: 0.655 -0.017 -3.809  
+  
+Shifted protein 2 COM: -6.487 5.690 -3.809  
+  
+Writing POPC_CHL_amber.pdb membrane, shifted by  7.142 -5.707 0.000  
+  
+Box X, Y, Z: 128.174 128.750 141.673  
+
+#Step 4: Build the AMBER systemogy and coordinate files with leap
+
+The "build-1.leap" file is included. You will see that we have put the box dimensions from the previous step in here:
+
+ set system box {128.174 128.750 141.673}
+
+You may need to update this line with the box size of your own membrane box.
+
+ conda activate AmberTools23
+
+ tleap -f build-1.leap
+ 
+ packmol-memgen --pdb pro_UNK.pdb --solvate --dims 150 150 140 --dist_wat 15 --notprotonate --salt --salt_c Na+ --saltcon 0.15
+  
+  The "build-1.leap" file is included. You will see that we have put the box dimensions from the previous step in here:
+
+ set system box {150 150 140}
+ 
+  tleap -f build-2.leap
+
+A few steps with Parmed, again as personal preference. Since AMBER resets the residue numbering, it will not correspond to the original PDB information. You can add PDB information to a systemogy with Parmed, so that output PDBs saved from the simulation have residue numbering matching the initial PDB file:
+
+ parmed -i parmed_resi.in
+
+We also create a prmtop ready for hydrogen mass repartitioning simulations, allowing a 4 fs timestep (https://pubs.acs.org/doi/10.1021/ct5010406):
+
+ parmed -i hmass_parmed.in
+
+#Step 5: ENERGY MINIMIZATION ON SANDER
+
+ cd ./SANDER_minimization
+
+MOVE pro_UNK.hmass.prmtop pro_UNK.pdb pro_UNK-resiPDB.prmtop pro_UNK.inpcrd pro_UNK.prmtop to this directory. 
+
+This folder contains input files and a bash script ("run_MD.sh") for the each step on a single GPU with pmemd.cuda. You may need to modify for your own machine / cluster.
+
+ conda activate AmberTools23 
+ 
+ bash -e run_MD.sh
+
+The simulation steps are as follows:
+
+* 01_Min.in : very short minimization on CPU with pmemd. This is advised for membrane systems, which often have bad clashes of lipid chains to resolve. The CPU code is more robust in dealing with these than the GPU
+* 02_Min2.in : longer minimization on GPU
+
+#Step 6: Amber2Gmx convertion nvt, npt, simulation.
+
+ cd ./AMB2GMX
+
+MOVE  01_Min.rst and pro_UNK.prmtop to this directory. 
+
+ conda activate AmberTools23
+
+ python3 convert.py
+
+ gmx make_ndx -f system.gro
+ 
+ q
+
+ (optional)
+ gmx editconf -f system.gro -o box.gro -c -box 18 18 14
+ 
+ gmx grompp -f em.mdp -c system.gro -p topol.top -o em.tpr -maxwarn 3
+ 
+ gmx mdrun -v -deffnm em
+ 
+ gmx grompp -p topol.top -c em.gro -f nvt.mdp -n index.ndx -o nvt.trp  -maxwarn 3
+
+ gmx mdrun -s nvt.trp -deffnm nvt -v
+
+ gmx grompp -p topol.top -c nvt.gro -f npt.mdp -n index.ndx -o npt.trp  -maxwarn 3
+
+ gmx mdrun -s npt.trp -deffnm npt -v
+
+ gmx grompp -p topol.top -c npt.gro -f md.mdp -n index.ndx -o md.trp  -maxwarn 3
+
+ gmx mdrun -s md.trp -deffnm pro_UNK-5ns -v
+ 
+ gmx make_ndx -f pro_UNK-5ns.gro -o index.ndx
+ 
+ gmx trjconv -s topol.tpr -f pro_UNK-5ns.xtc -n index.ndx -o protein-nopbc.pdb -pbc cluster
+
+                                                       
+                                       
+                                                       
+                                                       ॐ पूर्णमदः पूर्णमिदं पूर्णात् पूर्णमुदच्यते ।
+                                                          पूर्णस्य पूर्णमादाय पूर्णमेवावशिष्यते ॥
+                                                             ॐ शान्तिः शान्तिः शान्तिः ॥
+

@@ -1,0 +1,4 @@
+parm protein_mem.prmtop 
+HMassRepartition 
+outparm protein_mem.hmass.prmtop 
+quit
