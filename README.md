@@ -1,5 +1,33 @@
-# Membrane_simulation_on_localsetup
-An automated workflow for preparing and running membrane protein molecular dynamics simulations on local Linux systems using gmx, AmberTools, and Packmol-Memgen. Simplifies protein embedding, lipid bilayer generation, solvation, ion addition, minimization, and simulation setup for reproducible research.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<img width="2400" height="1800" alt="cyto_surface" src="https://github.com/user-attachments/assets/90510579-832b-4ef7-b86e-30afeab9e965" />
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 # Membrane Protein Molecular Dynamics Simulation on a Local Linux Workstation
 
